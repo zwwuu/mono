@@ -3,7 +3,7 @@ import json
 from abc import ABC, abstractmethod
 from pathlib import Path
 
-from common.logging import log, setup_logging
+from libs.logging import log, setup_logging
 
 from libs.utils import exe_dir
 
@@ -47,6 +47,9 @@ class SimpleApp(ABC):
         """Add app-specific CLI flags. Default: none."""
 
     # -- lifecycle: the framework calls these in order --
+    def setup(self):
+        """Optional hook: runs before run()."""
+
     @abstractmethod
     def run(self):
         """The app's logic. Subclasses must implement this."""

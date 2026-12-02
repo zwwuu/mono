@@ -30,9 +30,9 @@ class FileConfig:
     def from_dict(cls, data: dict, transport: str, ctx: Optional[Context] = None) -> "FileConfig":
         ctx = ctx or Context()
         path = data["path"]
-        resolved_path = Path(path)
+        resolved_path = Path(ctx.render(path))
         if transport == "local":
-            resolved_path = ctx.resolve_local_path(resolved_path)
+            resolved_path = ctx.resolve_local_path(Path(path))
 
         return cls(
             path=path,
@@ -96,7 +96,7 @@ class StagingConfig:
     @classmethod
     def from_dict(cls, data: dict, ctx: Optional[Context] = None) -> "StagingConfig":
         ctx = ctx or Context()
-        transport = data["directory"]
+        transport = data.get("transport", "local")
         if transport != "local":
             raise ConfigError("Staging must use 'local' transport")
         resolved_path = ctx.resolve_local_path(Path(data["directory"]))

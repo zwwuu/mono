@@ -1,7 +1,8 @@
 import hashlib
 import json
+
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 
@@ -37,7 +38,7 @@ class ManifestFile:
 @dataclass
 class Manifest:
     version: int
-    run_id: str
+    task_id: str
     job: str
     files: list[ManifestFile] = field(default_factory=list)
     created_at: str = field(default_factory=datetime.now().isoformat)
@@ -45,7 +46,7 @@ class Manifest:
     def to_dict(self) -> dict:
         return {
             "version": self.version,
-            "run_id": self.run_id,
+            "task_id": self.task_id,
             "job": self.job,
             "created_at": self.created_at,
             "files": [f.to_dict() for f in self.files],
@@ -55,7 +56,7 @@ class Manifest:
     def from_dict(cls, data: dict) -> Manifest:
         return cls(
             version=data["version"],
-            run_id=data["run_id"],
+            task_id=data["task_id"],
             job=data["job"],
             files=[ManifestFile.from_dict(f) for f in data["files"]],
             created_at=data["created_at"],
@@ -67,7 +68,7 @@ class Manifest:
             return cls.from_dict(json.load(f))        
 
     def write(self, dir: Path) -> None:
-        with open(dir/f"{self.run_id}.manifest.json", 'w',encoding="utf-8") as f:
+        with open(dir / f"{self.task_id}.manifest.json", "w", encoding="utf-8") as f:
             json.dump(self.to_dict(), f)
     
     def add_file(self, file: ManifestFile) -> None:

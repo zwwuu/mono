@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable
 from typing import TypeVar
 
-from .filesystem import log
+from libs.logging import log
 
 T = TypeVar("T")
 

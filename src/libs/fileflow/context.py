@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from common.utils import exe_dir
+from libs.utils import exe_dir
 
 
 class Context:

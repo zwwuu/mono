@@ -11,7 +11,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .entities import Status, Task
+from .entities import Base, Status, Task
 
 
 class TaskRepository:
@@ -23,6 +23,7 @@ class TaskRepository:
     def __init__(self, db_path: str):
         self.db_path = db_path
         self.engine = create_engine(self.db_path, connect_args={"check_same_thread": False})
+        Base.metadata.create_all(self.engine)
 
     def close(self) -> None:
         self.engine.dispose()
@@ -47,7 +48,7 @@ class TaskRepository:
 
     def set_status(self, task_id: str, status: Status, **detail) -> None:
         with Session(self.engine) as session:
-            row = session.get(Task, task_id)
+            row = session.scalar(select(Task).where(Task.task_id == task_id))
             if row is None:
                 return
             merged = json.loads(row.detail)
@@ -58,8 +59,7 @@ class TaskRepository:
 
     def get(self, task_id: str) -> Task | None:
         with Session(self.engine) as session:
-            row = session.get(Task, task_id)
-            return row if row is not None else None
+            return session.scalar(select(Task).where(Task.task_id == task_id))
 
     def list_by_status(self, status: Status) -> list[Task]:
         with Session(self.engine) as session:
