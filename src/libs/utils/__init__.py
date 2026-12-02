@@ -2,7 +2,6 @@ import functools
 import os
 import sys
 import time
-from datetime import datetime, timezone
 
 
 def retry(max_attempts=3, delay=1.0, backoff=2.0, exceptions=(Exception,)):

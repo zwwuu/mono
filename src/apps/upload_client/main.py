@@ -343,7 +343,7 @@ class ApiFileUploadIntegrationTest:
         try:
             self.failed_csv_file = open(csv_file, "w", newline="", encoding="utf-8")
             self.failed_csv_writer = csv.writer(self.failed_csv_file)
-            self.failed_csv_writer.writerow(["上传路径", "本地文件路径", "文件大小", "失败原因", "响应内容"]            )
+            self.failed_csv_writer.writerow(["上传路径", "本地文件路径", "文件大小", "失败原因", "响应内容"])
             self.failed_csv_file.flush()
         except OSError as e:
             self.logger.error("初始化失败报告失败: %s", e, exc_info=e)
