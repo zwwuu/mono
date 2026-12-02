@@ -142,9 +142,9 @@ class DefaultBuildConfig:
                 mod, _, qualifiers = importer.partition(" (")
                 mod = mod.strip().strip("'\"")
                 if (
-                    any(mod == pkg or mod.startswith(pkg + ".") for pkg in ours)
-                    and "optional" not in qualifiers
-                    and "conditional" not in qualifiers
+                        any(mod == pkg or mod.startswith(pkg + ".") for pkg in ours)
+                        and "optional" not in qualifiers
+                        and "conditional" not in qualifiers
                 ):
                     problems.append(line)
                     break

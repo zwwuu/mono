@@ -27,11 +27,11 @@ def _coerce_level(level):
 
 
 def setup_logging(
-    level="INFO",
-    log_file=None,
-    fmt=_DEFAULT_FORMAT,
-    max_bytes=5 * 1024 * 1024,
-    backup_count=3,
+        level="INFO",
+        log_file=None,
+        fmt=_DEFAULT_FORMAT,
+        max_bytes=5 * 1024 * 1024,
+        backup_count=3,
 ):
     """Configure the shared static logger once and return it.
 
