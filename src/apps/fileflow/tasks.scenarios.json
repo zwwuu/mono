@@ -1,4 +1,0 @@
-{
-  "tasks": [],
-  "_note": "scenarios were extracted into src/apps/ff-*/scenario.json; each scenario is owned by its app"
-}
