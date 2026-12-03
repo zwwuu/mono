@@ -7,79 +7,102 @@ and each app still versions independently, via its own `meta.py`.
 ## Layout
 
 ```text
-pyproject.toml            # one distribution: apps.* + common.*, console scripts
+pyproject.toml            # one distribution: apps.* + libs.*
 src/
   apps/
-    app_one/              # an app: __main__.py, main.py, meta.py, config/, assets/
-    pdf_form_check/       # another app, same shape
-  common/                 # shared libraries: logging/, mail/, utils/
-scripts/
-  build.py                # build all apps, or one: python scripts/build.py [app]
-  build_config.py         # the shared PyInstaller build (subclass it per app)
-  app_one/build.py        # tiny subclass: PACKAGE = "apps.app_one", + overrides
-  pdf_form_check/build.py # tiny subclass: PACKAGE = "apps.pdf_form_check"
+    rsa_uploader/         # an app: __main__.py, rsa_uploader.py, meta.py, build.py
+    upload_client/        # standalone upload-test tool (main.py, no build)
+  libs/
+    build_config/         # the shared PyInstaller build (DefaultBuildConfig)
+    fileflow/             # the fileflow library: config, transports, manifest, ledger, retry
+    logging/              # the shared static logger (log, setup_logging)
+    simple_app/           # bootstrap template for linear apps (SimpleApp)
+    sysinfo/              # system, user, and network info
+    utils/                # small utilities (exe_dir, retry, deep_merge)
 tests/
-  pdf_form_check/         # tests for that app
-  test_build_config.py    # tests for scripts/build_config.py
-  test_central_build.py   # tests for scripts/build.py
+  build/                  # tests for build.py and build_config.py
+  fileflow/               # tests for the fileflow library and rsa_uploader
+build.py                  # build all apps, or one: python build.py [--app NAME]
 ```
 
-The layout rule that makes the build work, and the one that was
-broken before: **the import path matches the directory path**.
-Apps live in `src/apps/<package>/`, so they are imported as
-`apps.<package>` — not as top-level `<package>`. That applies
+The layout rule that makes the build work: **the import path
+matches the directory path**. Apps live in `src/apps/<package>/`,
+so they are imported as `apps.<package>`; libraries live in
+`src/libs/<package>/`, imported as `libs.<package>`. That applies
 everywhere, consistently:
 
-- `pyproject.toml` entry points: `apps.app_one.main:main`,
-  `apps.pdf_form_check.cli:main`
-- app `__init__.py`: `from .meta import APP_NAME, __version__`
-  (never `from <package>.meta`, which would be a different,
-  nonexistent top-level package)
-- tests: `from apps.pdf_form_check.checker import ...`
-- `common.utils.paths.repo_app_dir()`: `src/apps/<package>/`
-- `scripts/<app>/build.py`: `PACKAGE = "apps.<package>"`, and the
-  PyInstaller entry point is `src/apps/<package>/__main__.py`
+- `pyproject.toml` packages: `apps.*` and `libs.*` under `src/`
+- app `__main__.py`: absolute import of the app's entry point,
+  e.g. `from apps.rsa_uploader.rsa_uploader import RSAUploader`
+- tests: `from libs.fileflow.transport import ...`
+- per-app `build.py`: `from libs.build_config.build_config
+  import DefaultBuildConfig`
 
-`scripts/` is a package (with `__init__.py` files), so per-app
-build modules import `build_config.py` relatively
-(`from ..build_config import DefaultBuildConfig`) — no `sys.path`
-manipulation. Run them as modules from the repo root
-(`python -m scripts.app_one.build`), never as files, and the
-central build runs them the same way.
+## The fileflow library
+
+`libs.fileflow` is the shared core for file-moving apps:
+
+- `config.py` — parses the job config (`AppConfig.from_dict`):
+  source, staging, destination, ledger. Unknown keys fail loud.
+  Templates in paths (`{client}`, `{year}`) render against a
+  `Context`.
+- `transport.py` — `Transport` (local, FTP, SFTP) with atomic
+  uploads/downloads via a `.part` file + rename, and
+  `build_transport(cfg)` to pick one from config.
+- `manifest.py` — `Manifest` with `entries` as a list of dicts
+  (`{"name", "kind", "size", "sha256"}`): SHA-256 + size per
+  file, written to staging and verified before upload.
+- `persistence.py` — the ledger (`TaskRepository` on SQLite,
+  `NullTaskRepository` when no `ledger_db` is configured) for
+  claim/dedup and run status.
+- `retry.py` — `with_retries()`: bounded retry with exponential
+  backoff for transient (OSError) failures only.
+
+## Apps
+
+**rsa_uploader** (`src/apps/rsa_uploader/`) is the reference app
+built on the library: it downloads the configured source files
+into staging, seals and verifies a manifest, uploads to the
+destination, and records the run in the ledger. It is a
+`SimpleApp` subclass, so it gets arg parsing, config loading,
+logging, and exit codes from the framework.
+
+Configuration: copy `configs.json` to `config.json` next to the
+app (or the exe) and edit it. Paths may use `{year}`, `{month}`,
+`{day}` (today's date, filled in automatically) and `{client}`
+(passed with `--client NAME`).
+
+```sh
+python -m apps.rsa_uploader --client acme
+```
+
+**upload_client** (`src/apps/upload_client/main.py`) is a
+standalone integration-test tool for a file-upload HTTP API. It
+is not a `SimpleApp` and has no build script; run it directly
+with its own `config.json`.
 
 ## Run from source
 
 ```sh
-pip install -e ".[dev]"
-python -m apps.app_one --dry-run
-python -m apps.pdf_form_check form.pdf   # exit 1 when A1 or A2 is "yes"
+pip install -e .
+python -m apps.rsa_uploader --client acme
 pytest
 ```
 
-`pip install -e .` also installs the console commands `app-one`
-and `pdf-form-check`.
-
 ## Build exes
-
-Install the project first so the frozen apps bundle their real
-dependencies (`pip install -e .`; the `[dev]` extra adds the
-test/lint tooling including PyInstaller — or `pip install
-pyinstaller` on its own):
 
 ```sh
 python build.py                 # every app
-python build.py app-one         # one app
-python build.py app-one --no-zip    # skip the zip bundle
+python build.py --app rsa_uploader
 ```
 
 The root `build.py` discovers every `src/apps/<package>/build.py`
 and runs each as `python -m apps.<package>.build` with
-`PYTHONPATH=src`, so the `apps.*` and `common.*` packages import
+`PYTHONPATH=src`, so the `apps.*` and `libs.*` packages import
 with no install and no `sys.path` juggling. Each per-app script
 is a small `DefaultBuildConfig` subclass (in
-`src/common/build_config/`). To run one app's build directly,
-use `python -m apps.<package>.build` from the repo root with the
-project installed (`pip install -e .`) or `PYTHONPATH=src`.
+`src/libs/build_config/`). A failed app build fails the whole
+run (exit 1) instead of being silently skipped.
 
 Each build runs PyInstaller `--onedir`, then copies the app's
 `EXTRA_DATAS` flat next to the exe — PyInstaller's `--add-data`
@@ -91,48 +114,51 @@ If PyInstaller can't resolve a hard import made by the repo's own
 code (e.g. a dependency that isn't installed in the build
 environment), the build fails loudly naming the modules instead
 of shipping an exe that crashes on startup — and the broken
-output folder is removed. Third-party optional extras (pypdf's
-Crypto/brotli, platform-specific modules) don't fail the build.
+output folder is removed. Third-party optional extras (platform-
+specific modules) don't fail the build.
 
-Frozen apps find their data the same way source runs do, through
-`common.utils.app_file_path()` / `load_app_config()`: next to the
-exe when frozen, under `src/apps/<package>/` from source.
+Frozen apps find their config the same way source runs do: the
+app's `config.json` sits next to the exe. `config.json`,
+`*.db`, and `staging/` are gitignored — never commit a real
+config with secrets; `configs.json` is the tracked sample.
 
 ## Add a new app
 
-1. Create `src/apps/<package>/` with `__init__.py` (re-exporting
-   `meta.py`), `meta.py` (`APP_NAME`, `__version__`), and
-   `__main__.py` (absolute import of the app's `main`, e.g.
-   `from apps.<package>.main import main`).
-2. Add `src/apps/<package>/build.py` as a `DefaultBuildConfig`
-   subclass that imports `APP_NAME` and `__version__` from the
+1. Create `src/apps/<package>/` with `__init__.py`,
+   `meta.py` (`APP_NAME`, `VERSION`), and `__main__.py`
+   (absolute import of the app's entry point).
+2. Subclass `libs.simple_app.SimpleApp`: set `APP_NAME`,
+   `VERSION`, `CONFIG_FILE` (or leave it `None` for no config),
+   add flags in `extra_args(parser)`, implement `run()`.
+3. Add `src/apps/<package>/build.py` as a `DefaultBuildConfig`
+   subclass that imports `APP_NAME` and `VERSION` from the
    app's `meta.py` (add `EXTRA_DATAS` for data files the exe
    needs next to it):
 
    ```python
-   from apps.<package>.meta import APP_NAME, __version__
-   from common.build_config.build_config import DefaultBuildConfig
+   from apps.<package>.meta import APP_NAME, VERSION
+   from libs.build_config.build_config import DefaultBuildConfig
 
 
    class MyAppBuild(DefaultBuildConfig):
        APP_NAME = APP_NAME
-       VERSION = __version__
+       VERSION = VERSION
 
 
    if __name__ == "__main__":
        MyAppBuild().main()
    ```
 
-3. Add its console script to `pyproject.toml` and its tests under
-   `tests/<package>/`. Nothing else needs editing: the root
-   build discovers apps by scanning `src/apps/*/build.py`.
+4. Add its tests under `tests/<package>/`. Nothing else needs
+   editing: the root build discovers apps by scanning
+   `src/apps/*/build.py`.
 
 ## Versions
 
-The root `pyproject.toml` version (0.1.0) is the distribution
+The root `pyproject.toml` version (1.0.0) is the distribution
 version and is decorative here — nothing is published to PyPI.
 The version that matters per app is its own `meta.py`
-`__version__`: the app prints it (`--version`), and the per-app
+`VERSION`: the app prints it (`--version`), and the per-app
 build script imports it for the zip name. It is never re-declared
 as a literal in the build script — only imported.
 
@@ -144,8 +170,8 @@ pyprojects and one lockfile, and Pants/Bazel add fine-grained
 targets and affected-only builds — both are real, and both are
 machinery this repo does not yet need. With a handful of small
 apps, one owner, and one release rhythm, one pyproject plus the
-`scripts/` build above is the simple layout, and per-app
-independence is kept where it matters (name, version, entry
-point, data files). If apps ever need to be installed or
-published separately, or need incompatible dependencies, that is
-the point to migrate to uv workspaces.
+build above is the simple layout, and per-app independence is
+kept where it matters (name, version, entry point, data files).
+If apps ever need to be installed or published separately, or
+need incompatible dependencies, that is the point to migrate to
+uv workspaces.

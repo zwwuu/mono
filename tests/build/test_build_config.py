@@ -18,7 +18,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location(
-    "build_config", ROOT / "src" / "common" / "build_config" / "build_config.py"
+    "build_config", ROOT / "src" / "libs" / "build_config" / "build_config.py"
 )
 build_config = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(build_config)
