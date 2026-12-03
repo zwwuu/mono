@@ -79,7 +79,9 @@ class NullTaskRepository:
     empty (nothing was ever recorded, no key was ever seen) and
     every write is a no-op, so a job configured with a null
     ``ledger_db`` runs without a ledger and without the dedup the
-    ledger gives it: every run processes every file again."""
+    ledger gives it: every run processes every file again. The app
+    calls this exactly like the SQLAlchemy repository, so no run
+    path branches on whether a ledger exists."""
 
     def claim(self, *, task_id: str, job: str) -> bool:
         return True
