@@ -1,6 +1,5 @@
-from libs.build_config.build_config import DefaultBuildConfig
-
 from apps.rsa_uploader.meta import APP_NAME, VERSION
+from libs.build_config.build_config import DefaultBuildConfig
 
 
 class RSAUploaderBuild(DefaultBuildConfig):

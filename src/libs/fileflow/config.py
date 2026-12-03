@@ -1,7 +1,6 @@
 """Parser for the fileflow job config. Standard library only."""
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional
 
 from .context import Context
 
@@ -14,11 +13,18 @@ class ConfigError(Exception):
 
 def _validate_transport(transport: str) -> str:
     if transport not in TRANSPORTS:
-        raise ConfigError(f"Unknown transport {transport!r}, expected one of {TRANSPORTS}")
+        raise ConfigError(f"Unknown transport {transport}, expected one of {sorted(TRANSPORTS)}")
     return transport
 
 
+def _required(data: dict, key: str, where: str):
+    if key not in data:
+        raise ConfigError(f"{where}: missing required key: {key!r}")
+    return data[key]
+
+
 # ── File ──────────────────────────────────────────────────────────────
+
 
 @dataclass
 class FileConfig:
@@ -27,9 +33,37 @@ class FileConfig:
     optional: bool = False
 
     @classmethod
-    def from_dict(cls, data: dict, transport: str, ctx: Optional[Context] = None) -> "FileConfig":
+    def from_dict(cls, data: dict, transport: str, ctx: Context | None = None) -> FileConfig:
         ctx = ctx or Context()
-        path = data["path"]
+        path = _required(data, "path", "FileConfig")
+        resolved_path = Path(ctx.render(path))
+        if transport == "local":
+            resolved_path = ctx.resolve_local_path(Path(path))
+
+        return cls(
+            path=path,
+            resolved_path=resolved_path,
+            optional=data.get("optional", False),
+        )
+
+    def to_dict(self) -> dict:
+        return {
+            "path": self.path,
+            "resolved_path": str(self.resolved_path),
+            "optional": self.optional,
+        }
+
+
+@dataclass
+class DirectoryConfig:
+    path: str
+    resolved_path: Path
+    optional: bool = False
+
+    @classmethod
+    def from_dict(cls, data: dict, transport: str, ctx: Context | None = None) -> DirectoryConfig:
+        ctx = ctx or Context()
+        path = _required(data, "path", "DirectoryConfig")
         resolved_path = Path(ctx.render(path))
         if transport == "local":
             resolved_path = ctx.resolve_local_path(Path(path))
@@ -50,19 +84,23 @@ class FileConfig:
 
 # ── Source ────────────────────────────────────────────────────────────
 
+
 @dataclass
 class SourceConfig:
     transport: str
-    host: Optional[str] = None
-    port: Optional[int] = None
-    username: Optional[str] = None
-    password: Optional[str] = None
-    files: List[FileConfig] = field(default_factory=list)
+    host: str | None = None
+    port: int | None = None
+    username: str | None = None
+    password: str | None = None
+    files: list[FileConfig] = field(default_factory=list)
+    directories: list[DirectoryConfig] = field(default_factory=list)
 
     @classmethod
-    def from_dict(cls, data: dict, ctx: Optional[Context] = None) -> "SourceConfig":
+    def from_dict(cls, data: dict, ctx: Context | None = None) -> SourceConfig:
         ctx = ctx or Context()
-        transport = _validate_transport(data["transport"])
+        transport = _validate_transport(_required(data, "transport", "SourceConfig"))
+        files = [FileConfig.from_dict(f, transport, ctx) for f in data.get("files", [])]
+        directories = [DirectoryConfig.from_dict(d, transport, ctx) for d in data.get("directories", [])]
 
         return cls(
             transport=transport,
@@ -70,8 +108,8 @@ class SourceConfig:
             port=data.get("port"),
             username=data.get("username"),
             password=data.get("password"),
-            files=[FileConfig.from_dict(f, transport, ctx)
-                   for f in data["files"]],
+            files=files,
+            directories=directories,
         )
 
     def to_dict(self) -> dict:
@@ -80,12 +118,14 @@ class SourceConfig:
             "host": self.host,
             "port": self.port,
             "username": self.username,
-            "password": self.password,
+            "password": "****" if self.password else None,
             "files": [f.to_dict() for f in self.files],
+            "directories": [d.to_dict() for d in self.directories],
         }
 
 
 # ── Staging ───────────────────────────────────────────────────────────
+
 
 @dataclass
 class StagingConfig:
@@ -94,16 +134,18 @@ class StagingConfig:
     transport: str = "local"
 
     @classmethod
-    def from_dict(cls, data: dict, ctx: Optional[Context] = None) -> "StagingConfig":
+    def from_dict(cls, data: dict, ctx: Context | None = None) -> StagingConfig:
         ctx = ctx or Context()
         transport = data.get("transport", "local")
         if transport != "local":
             raise ConfigError("Staging must use 'local' transport")
-        resolved_path = ctx.resolve_local_path(Path(data["directory"]))
+
+        directory = _required(data, "directory", "StagingConfig")
+        resolved_path = ctx.resolve_local_path(Path(directory))
 
         return cls(
             transport=transport,
-            directory=data["directory"],
+            directory=directory,
             resolved_path=resolved_path,
         )
 
@@ -117,27 +159,29 @@ class StagingConfig:
 
 # ── Destination ───────────────────────────────────────────────────────
 
+
 @dataclass
 class DestinationConfig:
     transport: str
     directory: str
     resolved_path: Path
-    host: Optional[str] = None
-    port: Optional[int] = None
-    username: Optional[str] = None
-    password: Optional[str] = None
+    host: str | None = None
+    port: int | None = None
+    username: str | None = None
+    password: str | None = None
 
     @classmethod
-    def from_dict(cls, data: dict, ctx: Optional[Context] = None) -> "DestinationConfig":
+    def from_dict(cls, data: dict, ctx: Context | None = None) -> DestinationConfig:
         ctx = ctx or Context()
-        transport = _validate_transport(data["transport"])
-        resolved_path = Path(ctx.render(data["directory"]))
+        transport = _validate_transport(_required(data, "transport", "DestinationConfig"))
+        directory = _required(data, "directory", "DestinationConfig")
+        resolved_path = Path(ctx.render(directory))
         if transport == "local":
             resolved_path = ctx.resolve_local_path(resolved_path)
 
         return cls(
             transport=transport,
-            directory=data["directory"],
+            directory=directory,
             resolved_path=resolved_path,
             host=data.get("host"),
             port=data.get("port"),
@@ -151,7 +195,7 @@ class DestinationConfig:
             "host": self.host,
             "port": self.port,
             "username": self.username,
-            "password": self.password,
+            "password": "****" if self.password else None,
             "directory": self.directory,
             "resolved_path": str(self.resolved_path),
         }
@@ -168,15 +212,15 @@ class AppConfig:
     destination: DestinationConfig
 
     @classmethod
-    def from_dict(cls, data: dict, ctx: Optional[Context] = None) -> "AppConfig":
+    def from_dict(cls, data: dict, ctx: Context | None = None) -> AppConfig:
         ctx = ctx or Context()
 
         return cls(
-            job=data["job"],
-            ledger_db=data["ledger_db"],
-            staging=StagingConfig.from_dict(data["staging"], ctx),
-            source=SourceConfig.from_dict(data["source"], ctx),
-            destination=DestinationConfig.from_dict(data["destination"], ctx),
+            job=_required(data, "job", "AppConfig"),
+            ledger_db=_required(data, "ledger_db", "AppConfig"),
+            staging=StagingConfig.from_dict(_required(data, "staging", "AppConfig"), ctx),
+            source=SourceConfig.from_dict(_required(data, "source", "AppConfig"), ctx),
+            destination=DestinationConfig.from_dict(_required(data, "destination", "AppConfig"), ctx),
         )
 
     def to_dict(self) -> dict:

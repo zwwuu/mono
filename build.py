@@ -3,21 +3,15 @@ import os
 import shutil
 import subprocess
 import sys
-
 from pathlib import Path
 
-ROOT = Path('./')
-SRC_DIR = Path(ROOT) / "src"
-APPS_DIR = Path(SRC_DIR) / "apps"
+ROOT = Path(__file__).resolve().parent
+SRC_DIR = ROOT / "src"
+APPS_DIR = SRC_DIR / "apps"
 DIRS_TO_CLEAN = {
     "build",
     "dist",
     "__pycache__",
-    "logs",
-    "output",
-    "downloads",
-    "archive",
-    "screenshots",
 }
 
 
@@ -34,13 +28,12 @@ def remove_file(path: Path) -> None:
 
 
 def clean_build() -> None:
-    src_path = Path("./src").resolve()
     # Clean top-level directories
     for dir_name in DIRS_TO_CLEAN:
-        remove_directory(Path(dir_name).resolve())
+        remove_directory(ROOT / dir_name)
     # Clean matching directories under src
-    if src_path.is_dir():
-        for root, dirs, _ in os.walk(src_path):
+    if SRC_DIR.is_dir():
+        for root, dirs, _ in os.walk(SRC_DIR):
             for dir_name in dirs[:]:
                 if dir_name in DIRS_TO_CLEAN:
                     full_path = Path(root) / dir_name
@@ -48,18 +41,30 @@ def clean_build() -> None:
                     shutil.rmtree(full_path)
                     dirs.remove(dir_name)
     # Clean spec files
-    for spec_file in Path(".").glob("*.spec"):
+    for spec_file in ROOT.glob("*.spec"):
         remove_file(spec_file.resolve())
     print("Clean complete.\n")
 
 
-def run_build(script: Path) -> None:
-    print(f"\nBuilding: {script.parent}")
+def run_build(name: str) -> bool:
+    """Build one app as a module (``python -m apps.<name>.build``),
+    with src/ on PYTHONPATH so apps.* and libs.* import with no
+    install. Returns True on success, False on failure."""
+    print(f"\nBuilding: {name}")
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(SRC_DIR) + os.pathsep + env.get("PYTHONPATH", "")
     try:
-        subprocess.run([sys.executable, str(script)], check=True)
-        print(f"Success: {script.parent}\n")
+        subprocess.run(
+            [sys.executable, "-m", f"apps.{name}.build"],
+            check=True,
+            cwd=ROOT,
+            env=env,
+        )
+        print(f"Success: {name}\n")
+        return True
     except subprocess.CalledProcessError as exc:
-        print(f"Failed: {script.parent} (exit code {exc.returncode})\n")
+        print(f"Failed: {name} (exit code {exc.returncode})\n")
+        return False
 
 
 def discover_build_scripts(repo_root: Path) -> dict[str, Path]:
@@ -86,14 +91,20 @@ def main() -> None:
         print(f"Found {len(build_scripts)} build scripts.")
     if args.app:
         print(f"Building '{args.app}' only...")
-        script = build_scripts.get(args.app)
-        if script:
-            print(script)
-            run_build(script)
+        if args.app in build_scripts:
+            if not run_build(args.app):
+                raise SystemExit(1)
         else:
             print(f"Build script not found for {args.app}")
+            raise SystemExit(1)
     else:
-        for script in build_scripts.values():
-            print(script)
-        for script in build_scripts.values():
-            run_build(script)
+        for name in build_scripts:
+            print(name)
+        failed = [name for name in build_scripts if not run_build(name)]
+        if failed:
+            print(f"Failed: {len(failed)} app(s): {', '.join(failed)}")
+            raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

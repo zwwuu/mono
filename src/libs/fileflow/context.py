@@ -16,13 +16,15 @@ class Context:
                 template = str(template)
             return template.format_map(self.values)
         except KeyError as e:
-            raise RuntimeError(f"Unknown placeholder {e} in {template!r}") from None
+            raise RuntimeError(f"Unknown placeholder {e} in {template}")
+        except ValueError as e:
+            raise RuntimeError(f"Bad placeholder syntax in {template}: {e}")
 
     def resolve_local_path(self, path: Path) -> Path:
-        """Anchor a relative path to exe_dir(), then render placeholders."""
-        if not path.is_absolute():
-            path = Path(exe_dir()) / path
-        return Path(self.render(path)).resolve()
+        rendered = Path(self.render(path))
+        if not rendered.is_absolute():
+            rendered = Path(exe_dir()) / rendered
+        return rendered.resolve()
 
     def to_dict(self) -> dict:
         return dict(self.values)

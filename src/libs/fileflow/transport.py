@@ -5,14 +5,15 @@ from __future__ import annotations
 import errno
 import ftplib
 import shutil
+import stat
 from abc import ABC, abstractmethod
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Self
 
-import paramiko
+from libs.logging import log
 
-if TYPE_CHECKING:
-    from .config import DestinationConfig, SourceConfig
+
+import paramiko
 
 PART_SUFFIX = ".part"
 
@@ -49,6 +50,18 @@ class Transport(ABC):
     @abstractmethod
     def upload(self, local_path: Path, remote_path: str | Path) -> None:
         """Upload local_path to remote_path atomically via a .part file."""
+
+    @abstractmethod
+    def list_tree(self, path: str | Path) -> list[str]:
+        """Relative paths of all files under `path`, recursively, sorted.
+
+        Directories are excluded; the paths are relative to `path`
+        (posix separators), so the caller can rebuild the tree
+        elsewhere by joining them onto another root."""
+
+    @abstractmethod
+    def is_dir(self, path: str | Path) -> bool:
+        """Return True if `path` exists and is a directory."""
 
 
 class LocalTransport(Transport):
@@ -90,17 +103,26 @@ class LocalTransport(Transport):
             tmp.unlink(missing_ok=True)
             raise
 
+    def list_tree(self, path: str | Path) -> list[str]:
+        base = Path(path)
+        if not base.is_dir():
+            raise FileNotFoundError(f"Source directory not found: {base}")
+        return sorted(p.relative_to(base).as_posix() for p in base.rglob("*") if p.is_file())
+
+    def is_dir(self, path: str | Path) -> bool:
+        return Path(path).is_dir()
+
 
 class FTPTransport(Transport):
     """FTP transport using Python's standard ftplib."""
 
     def __init__(
-        self,
-        host: str,
-        port: int = 21,
-        username: str | None = None,
-        password: str | None = None,
-        timeout: float = 30.0,
+            self,
+            host: str,
+            port: int = 21,
+            username: str | None = None,
+            password: str | None = None,
+            timeout: float = 30.0,
     ):
         self.host = host
         self.port = port
@@ -177,21 +199,83 @@ class FTPTransport(Transport):
         posix = _to_posix(remote_path)
         self._makedirs(PurePosixPath(posix).parent)
         tmp_remote = f"{posix}{PART_SUFFIX}"
-        with open(local_path, "rb") as f:
-            ftp.storbinary(f"STOR {tmp_remote}", f)
-        ftp.rename(tmp_remote, posix)
+        try:
+            with open(local_path, "rb") as f:
+                ftp.storbinary(f"STOR {tmp_remote}", f)
+            ftp.rename(tmp_remote, posix)
+        except Exception:
+            try:
+                ftp.delete(tmp_remote)
+            except ftplib.all_errors:
+                pass
+            raise
+
+    def list_tree(self, path: str | Path) -> list[str]:
+        found: list[str] = []
+        self._walk_ftp(_to_posix(path), "", found)
+        return sorted(found)
+
+    def _walk_ftp(self, dir_posix: str, rel_prefix: str, found: list[str]) -> None:
+        ftp = self._connect()
+        entries: list[tuple[str, dict]] | None = None
+        try:
+            entries = list(ftp.mlsd(dir_posix))
+        except ftplib.error_perm:
+            entries = None
+        if entries is not None:
+            for name, facts in entries:
+                if name in (".", ".."):
+                    continue
+                rel = f"{rel_prefix}/{name}" if rel_prefix else name
+                if facts.get("type") == "dir":
+                    self._walk_ftp(f"{dir_posix}/{name}", rel, found)
+                else:
+                    found.append(rel)
+            return
+        # Fallback for servers without MLSD: NLST + a size probe.
+        # A directory's size() fails, a file's succeeds.
+        ftp.voidcmd("TYPE I")
+        for name in ftp.nlst(dir_posix):
+            base_name = name.rstrip("/").rsplit("/", 1)[-1]
+            if base_name in (".", "..", ""):
+                continue
+            rel = f"{rel_prefix}/{base_name}" if rel_prefix else base_name
+            full = f"{dir_posix}/{base_name}"
+            try:
+                size = ftp.size(full)
+            except ftplib.error_perm:
+                size = None
+            if size is not None:
+                found.append(rel)
+            else:
+                try:
+                    self._walk_ftp(full, rel, found)
+                except ftplib.all_errors:
+                    pass
+
+    def is_dir(self, path: str | Path) -> bool:
+        ftp = self._connect()
+        posix = _to_posix(path)
+        orig = ftp.pwd()
+        try:
+            ftp.cwd(posix)
+            return True
+        except ftplib.error_perm:
+            return False
+        finally:
+            ftp.cwd(orig)
 
 
 class SFTPTransport(Transport):
     """SFTP transport using paramiko."""
 
     def __init__(
-        self,
-        host: str,
-        port: int = 22,
-        username: str | None = None,
-        password: str | None = None,
-        timeout: float = 30.0,
+            self,
+            host: str,
+            port: int = 22,
+            username: str | None = None,
+            password: str | None = None,
+            timeout: float = 30.0,
     ):
         self.host = host
         self.port = port
@@ -203,6 +287,8 @@ class SFTPTransport(Transport):
 
     def _connect(self) -> paramiko.SFTPClient:
         if self._sftp is None:
+            import paramiko  # local-only use should not require paramiko
+
             ssh = paramiko.SSHClient()
             ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
             ssh.connect(
@@ -236,14 +322,19 @@ class SFTPTransport(Transport):
                     raise
 
     def close(self) -> None:
+        # Close both even if the first close raises; close() must never raise.
         if self._sftp is not None:
             try:
                 self._sftp.close()
+            except Exception as e:  # noqa: BLE001 -- close() must never raise
+                log.warning("error closing SFTP client: %s", e)
             finally:
                 self._sftp = None
         if self._ssh is not None:
             try:
                 self._ssh.close()
+            except Exception as e:  # noqa: BLE001 -- close() must never raise
+                log.warning("error closing SSH connection: %s", e)
             finally:
                 self._ssh = None
 
@@ -279,30 +370,92 @@ class SFTPTransport(Transport):
         posix = _to_posix(remote_path)
         self._makedirs(PurePosixPath(posix).parent)
         tmp_remote = f"{posix}{PART_SUFFIX}"
-        sftp.put(str(local_path), tmp_remote)
-        sftp.posix_rename(tmp_remote, posix)
+        try:
+            sftp.put(str(local_path), tmp_remote)
+            sftp.posix_rename(tmp_remote, posix)
+        except Exception:
+            try:
+                sftp.remove(tmp_remote)
+            except OSError:
+                pass
+            raise
+
+    def list_tree(self, path: str | Path) -> list[str]:
+        found: list[str] = []
+        self._walk_sftp(_to_posix(path), "", found)
+        return sorted(found)
+
+    def _walk_sftp(self, dir_posix: str, rel_prefix: str, found: list[str]) -> None:
+        sftp = self._connect()
+        try:
+            attrs = sftp.listdir_attr(dir_posix)
+        except FileNotFoundError:
+            raise FileNotFoundError(f"Source directory not found: {dir_posix}")
+        except OSError as e:
+            if e.errno == errno.ENOENT:
+                raise FileNotFoundError(f"Source directory not found: {dir_posix}")
+            raise
+        for attr in attrs:
+            name = attr.filename
+            if name in (".", ".."):
+                continue
+            rel = f"{rel_prefix}/{name}" if rel_prefix else name
+            if stat.S_ISDIR(attr.st_mode or 0):
+                self._walk_sftp(f"{dir_posix}/{name}", rel, found)
+            else:
+                found.append(rel)
+
+    def is_dir(self, path: str | Path) -> bool:
+        sftp = self._connect()
+        posix = _to_posix(path)
+        try:
+            return stat.S_ISDIR(sftp.stat(posix).st_mode)
+        except FileNotFoundError:
+            return False
+        except OSError as e:
+            if e.errno == errno.ENOENT:
+                return False
+            raise
 
 
-def build_transport(cfg: SourceConfig | DestinationConfig) -> Transport:
+def build_transport(transport: str, host: str | None = None, port: int | None = None, username: str | None = None,
+                    password: str | None = None) -> Transport:
     """Instantiate the appropriate Transport for a SourceConfig or DestinationConfig."""
-    if cfg.transport == "local":
+    if transport == "local":
         return LocalTransport()
-    if cfg.transport == "ftp":
-        if not cfg.host:
+
+    if transport == "ftp":
+        if not host:
             raise ValueError("FTP transport requires 'host'")
+        if not port:
+            raise ValueError("FTP transport requires 'port'")
+        if not username:
+            raise ValueError("FTP transport requires 'username'")
+        if not password:
+            raise ValueError("FTP transport requires 'password'")
+
         return FTPTransport(
-            host=cfg.host,
-            port=cfg.port or 21,
-            username=cfg.username,
-            password=cfg.password,
+            host=host,
+            port=port,
+            username=username,
+            password=password,
         )
-    if cfg.transport == "sftp":
-        if not cfg.host:
+
+    if transport == "sftp":
+        if not host:
             raise ValueError("SFTP transport requires 'host'")
+        if not port:
+            raise ValueError("SFTP transport requires 'port'")
+        if not username:
+            raise ValueError("SFTP transport requires 'username'")
+        if not password:
+            raise ValueError("SFTP transport requires 'password'")
+
         return SFTPTransport(
-            host=cfg.host,
-            port=cfg.port or 22,
-            username=cfg.username,
-            password=cfg.password,
+            host=host,
+            port=port,
+            username=username,
+            password=password,
         )
-    raise ValueError(f"Unsupported transport: {cfg.transport!r}")
+
+    raise ValueError(f"Unsupported transport: {transport}")

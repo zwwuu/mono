@@ -1,7 +1,8 @@
 import enum
 import json
 
-from sqlalchemy import Enum as SAEnum, Integer, String, Text, func
+from sqlalchemy import Enum as SAEnum
+from sqlalchemy import Integer, String, Text, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -29,12 +30,17 @@ class Task(Base):
     updated_at: Mapped[str] = mapped_column(String, nullable=False, server_default=func.now(), onupdate=func.now())
 
     def to_dict(self) -> dict:
+        try:
+            detail = json.loads(self.detail)
+        except Exception:
+            detail = self.detail
+
         return {
             "id": self.id,
             "task_id": self.task_id,
             "job": self.job,
             "status": self.status.value if isinstance(self.status, Status) else self.status,
-            "detail": json.loads(self.detail),
+            "detail": detail,
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }

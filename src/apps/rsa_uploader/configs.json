@@ -3,26 +3,25 @@
     "job": "ftp-inbox",
     "ledger_db": "sqlite:///./agent.db",
     "source": {
+      "transport": "ftp",
+      "host": "192.168.1.110",
+      "port": 21,
+      "username": "dietpi",
+      "password": "a",
       "files": [
         {
           "path": "/home/dietpi/inbox/{client}/Test1-{client}.csv"
-        },
-        {
-          "path": "/home/dietpi/inbox/{client}/Test2-{client}.csv"
-        },
-        {
-          "path": "/home/dietpi/inbox/{client}/Test3-{client}.csv"
         },
         {
           "path": "/home/dietpi/inbox/{client}/Test4-{client}.csv",
           "optional": true
         }
       ],
-      "transport": "ftp",
-      "host": "192.168.1.110",
-      "port": 21,
-      "username": "dietpi",
-      "password": "a"
+      "directories": [
+        {
+          "path": "/home/dietpi/inbox/{client}/reports"
+        }
+      ]
     },
     "staging": {
       "transport": "local",
