@@ -129,7 +129,7 @@ class Manifest:
         # Names are unique in a manifest (verify() rejects duplicates),
         # so re-adding a name replaces the earlier entry.
         for i, existing in enumerate(self.entries):
-            if existing["name"] == entry["name"]:
+            if existing.name == entry.name and existing.kind == entry.kind:
                 self.entries[i] = entry
                 return
         self.entries.append(entry)
