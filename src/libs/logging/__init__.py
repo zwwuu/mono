@@ -28,11 +28,11 @@ def _coerce_level(level):
 
 
 def setup_logging(
-        level="INFO",
-        log_file=None,
-        fmt=_DEFAULT_FORMAT,
-        max_bytes=5 * 1024 * 1024,
-        backup_count=3,
+    level="INFO",
+    log_file=None,
+    fmt=_DEFAULT_FORMAT,
+    max_bytes=5 * 1024 * 1024,
+    backup_count=3,
 ):
     """Configure the shared static logger once and return it.
 
@@ -59,9 +59,7 @@ def setup_logging(
     if log_file:
         key = os.path.abspath(log_file)
         if key not in _file_handlers:
-            file_handler = RotatingFileHandler(
-                log_file, maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8"
-            )
+            file_handler = RotatingFileHandler(log_file, maxBytes=max_bytes, backupCount=backup_count, encoding="utf-8")
             file_handler.setFormatter(logging.Formatter(fmt))
             log.addHandler(file_handler)
             _file_handlers.add(key)

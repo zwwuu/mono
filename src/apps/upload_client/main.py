@@ -103,9 +103,7 @@ class ApiFileUploadIntegrationTest:
 
             self.logger.info("测试数据目录: %s", self.test_data_dir)
             # 执行测试
-            success_count, fail_count, skipped_count = self.process_directory(
-                self.test_data_dir, self.upload_base_path
-            )
+            success_count, fail_count, skipped_count = self.process_directory(self.test_data_dir, self.upload_base_path)
 
             # 输出统计信息
             total_files = success_count + fail_count + skipped_count
@@ -128,7 +126,7 @@ class ApiFileUploadIntegrationTest:
                 )
             self.logger.info("========================================")
         except Exception as e:
-            self.logger.exception("测试执行失败: %s", e)
+            self.logger.exception("测试执行失败: %s", e)  # noqa: TRY401
         finally:
             self.close_failed_csv()
             self.session.close()
@@ -330,11 +328,11 @@ class ApiFileUploadIntegrationTest:
         csv_file = Path(self.failed_csv_path)
         csv_file.parent.mkdir(parents=True, exist_ok=True)
         try:
-            self.failed_csv_file = open(csv_file, "w", newline="", encoding="utf-8")
+            # Long-lived handle: kept as an attribute and closed in
+            # close_failed_csv(), so a context manager is wrong here.
+            self.failed_csv_file = open(csv_file, "w", newline="", encoding="utf-8")  # noqa: SIM115
             self.failed_csv_writer = csv.writer(self.failed_csv_file)
-            self.failed_csv_writer.writerow(
-                ["上传路径", "本地文件路径", "文件大小", "失败原因", "响应内容"]
-            )
+            self.failed_csv_writer.writerow(["上传路径", "本地文件路径", "文件大小", "失败原因", "响应内容"])
             self.failed_csv_file.flush()
         except OSError as e:
             self.logger.error("初始化失败报告失败: %s", e, exc_info=e)

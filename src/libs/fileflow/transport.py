@@ -7,15 +7,30 @@ import ftplib
 import shutil
 import stat
 from abc import ABC, abstractmethod
+from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Self
 
 from libs.logging import log
 
-
-import paramiko
+if TYPE_CHECKING:
+    import paramiko
 
 PART_SUFFIX = ".part"
+
+
+class TransportKind(StrEnum):
+    """The kind of a transport. A str subclass, so a member compares
+    equal to its plain string ("local") and serializes to JSON as
+    it -- the same treatment as manifest Kind and task Status. Use
+    the members, never a bare string, so a typo is a ValueError
+    instead of a silent mismatch. Named TransportKind, not
+    Transport, because the transport interface ABC already holds
+    that name."""
+
+    LOCAL = "local"
+    FTP = "ftp"
+    SFTP = "sftp"
 
 
 def _to_posix(path: str | Path) -> str:
@@ -117,12 +132,12 @@ class FTPTransport(Transport):
     """FTP transport using Python's standard ftplib."""
 
     def __init__(
-            self,
-            host: str,
-            port: int = 21,
-            username: str | None = None,
-            password: str | None = None,
-            timeout: float = 30.0,
+        self,
+        host: str,
+        port: int = 21,
+        username: str | None = None,
+        password: str | None = None,
+        timeout: float = 30.0,
     ):
         self.host = host
         self.port = port
@@ -270,12 +285,12 @@ class SFTPTransport(Transport):
     """SFTP transport using paramiko."""
 
     def __init__(
-            self,
-            host: str,
-            port: int = 22,
-            username: str | None = None,
-            password: str | None = None,
-            timeout: float = 30.0,
+        self,
+        host: str,
+        port: int = 22,
+        username: str | None = None,
+        password: str | None = None,
+        timeout: float = 30.0,
     ):
         self.host = host
         self.port = port
@@ -418,13 +433,21 @@ class SFTPTransport(Transport):
             raise
 
 
-def build_transport(transport: str, host: str | None = None, port: int | None = None, username: str | None = None,
-                    password: str | None = None) -> Transport:
+def build_transport(
+    transport: TransportKind | str,
+    host: str | None = None,
+    port: int | None = None,
+    username: str | None = None,
+    password: str | None = None,
+) -> Transport:
     """Instantiate the appropriate Transport for a SourceConfig or DestinationConfig."""
-    if transport == "local":
+    # Normalize a plain string to the member, so a typo is a
+    # ValueError here instead of falling through to the final raise.
+    transport = TransportKind(transport)
+    if transport == TransportKind.LOCAL:
         return LocalTransport()
 
-    if transport == "ftp":
+    if transport == TransportKind.FTP:
         if not host:
             raise ValueError("FTP transport requires 'host'")
         if not port:
@@ -441,7 +464,7 @@ def build_transport(transport: str, host: str | None = None, port: int | None = 
             password=password,
         )
 
-    if transport == "sftp":
+    if transport == TransportKind.SFTP:
         if not host:
             raise ValueError("SFTP transport requires 'host'")
         if not port:

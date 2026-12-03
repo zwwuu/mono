@@ -4,9 +4,22 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
 
 MANIFEST_VERSION = 1
+
+
+class Kind(StrEnum):
+    """What a manifest entry is. Use these members, never a bare
+    string: a typo in a string literal would silently build a bad
+    kind that only verify() catches, while Kind("flie") raises
+    ValueError at the call site. Being a str subclass, a Kind
+    member serializes to JSON as its plain value ("file" /
+    "directory") and compares equal to that string."""
+
+    FILE = "file"
+    DIRECTORY = "directory"
 
 
 def file_fingerprint(path: Path) -> str:
@@ -31,10 +44,16 @@ def dir_fingerprint(directory: Path) -> tuple[str, int]:
 
 @dataclass
 class ManifestEntry:
-    kind: str
+    kind: Kind
     name: str
     size: int
     sha256: str
+
+    def __post_init__(self):
+        # Normalize a plain string ("file") to the enum member, and
+        # fail loud on a typo: Kind("flie") raises ValueError here,
+        # at construction, instead of a silent bad kind.
+        self.kind = Kind(self.kind)
 
     @classmethod
     def from_file(cls, path: Path) -> ManifestEntry:
@@ -42,7 +61,7 @@ class ManifestEntry:
             raise FileNotFoundError(f"File not found or not a regular file: {path}")
 
         return cls(
-            kind="file",
+            kind=Kind.FILE,
             name=path.name,
             size=path.stat().st_size,
             sha256=file_fingerprint(path),
@@ -57,7 +76,7 @@ class ManifestEntry:
 
         dir_sha, total = dir_fingerprint(path)
         return cls(
-            kind="directory",
+            kind=Kind.DIRECTORY,
             name=path.name,
             size=total,
             sha256=dir_sha,
@@ -65,18 +84,20 @@ class ManifestEntry:
 
     @classmethod
     def from_dict(cls, data: dict) -> ManifestEntry:
-        kind = data["kind"]
-        if kind == "file":
-            return cls.from_file(data["path"])
-
-        if kind == "directory":
-            return cls.from_dir(data["path"])
-
-        raise Exception(f"Unknown manifest entry kind: {kind}")
+        # Build from the stored fields; never re-read from disk --
+        # a manifest is a receipt of what was already verified.
+        # __post_init__ validates the kind, so a bad stored kind
+        # raises ValueError instead of loading silently.
+        return cls(
+            kind=data["kind"],
+            name=data["name"],
+            size=data["size"],
+            sha256=data["sha256"],
+        )
 
     def to_dict(self) -> dict:
         return {
-            "kind": self.kind,
+            "kind": self.kind.value,
             "name": self.name,
             "size": self.size,
             "sha256": self.sha256,
@@ -97,7 +118,7 @@ class Manifest:
             "task_id": self.task_id,
             "job": self.job,
             "created_at": self.created_at,
-            "entries": [dict(e) for e in self.entries],
+            "entries": [e.to_dict() for e in self.entries],
         }
 
     @classmethod
@@ -107,7 +128,7 @@ class Manifest:
             task_id=data["task_id"],
             job=data["job"],
             entries=[ManifestEntry.from_dict(e) for e in data["entries"]],
-            created_at=data["created_at"]
+            created_at=data.get("created_at") or datetime.now(UTC).isoformat(),
         )
 
     @classmethod
@@ -153,7 +174,7 @@ class Manifest:
                 continue
             seen.add(name)
 
-            if entry.kind != "file" and entry.kind != "directory":
+            if entry.kind not in (Kind.FILE, Kind.DIRECTORY):
                 problems.append(f"unknown entry kind: {entry.kind} for {name}")
                 continue
 
@@ -162,7 +183,7 @@ class Manifest:
                 problems.append(f"path escapes base_dir: {name}")
                 continue
 
-            if entry.kind == "directory":
+            if entry.kind == Kind.DIRECTORY:
                 if not target.is_dir():
                     problems.append(f"missing directory: {name}")
                     continue
@@ -176,7 +197,7 @@ class Manifest:
                     problems.append(f"sha256 mismatch: {name} expected {entry.sha256}, got {dir_sha}")
                     continue
 
-            if entry.kind == "file":
+            if entry.kind == Kind.FILE:
                 file = target
                 if not file.is_file():
                     problems.append(f"missing file: {name}")

@@ -5,7 +5,7 @@ Subpackages:
 - ``libs.build_config`` — the shared PyInstaller build
   (``DefaultBuildConfig``): subclass it per app.
 - ``libs.fileflow`` — the fileflow library: job config parsing,
-  transports (local/FTP/SFTP), manifest, ledger, retry.
+  transports (local/FTP/SFTP), manifest, ledger.
 - ``libs.logging`` — the shared static logger (``log``) plus
   ``setup_logging``.
 - ``libs.simple_app`` — bootstrap template for linear apps

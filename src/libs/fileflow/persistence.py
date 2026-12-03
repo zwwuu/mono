@@ -10,7 +10,9 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .model import Base, Status, Task
+from libs.logging import log
+
+from .entities import Base, Status, Task
 
 
 class TaskRepository:
@@ -20,7 +22,8 @@ class TaskRepository:
 
     def __init__(self, db_url: str):
         self.db_url = db_url
-        self.engine = create_engine(self.db_url, connect_args={"check_same_thread": False})
+        connect_args = {"check_same_thread": False} if db_url.startswith("sqlite:") else {}
+        self.engine = create_engine(self.db_url, connect_args=connect_args)
         Base.metadata.create_all(self.engine)
 
     def close(self) -> None:
@@ -39,15 +42,23 @@ class TaskRepository:
             )
             try:
                 session.commit()
-            except IntegrityError:
+            except IntegrityError as e:
                 session.rollback()
-                return False
+                # Only a duplicate key means "already seen". Any other
+                # integrity failure (e.g. NOT NULL) must fail loud.
+                if "UNIQUE constraint failed" in str(e):
+                    return False
+                raise
         return True
 
     def set_status(self, task_id: str, status: Status, **detail) -> None:
+        # Normalize a plain string ("SUCCESS") to the member, and
+        # fail loud on a typo: Status("SUCCES") raises ValueError.
+        status = Status(status)
         with Session(self.engine) as session:
             row = session.scalar(select(Task).where(Task.task_id == task_id))
             if row is None:
+                log.warning("set_status: no such task_id: %s (status %s not recorded)", task_id, status)
                 return
             try:
                 merged = json.loads(row.detail)
@@ -67,9 +78,7 @@ class TaskRepository:
 
     def list_by_status(self, status: Status) -> list[Task]:
         with Session(self.engine) as session:
-            rows = session.scalars(
-                select(Task).where(Task.status == status).order_by(Task.updated_at)
-            ).all()
+            rows = session.scalars(select(Task).where(Task.status == status).order_by(Task.updated_at)).all()
             session.expunge_all()
             return [r for r in rows]
 

@@ -10,16 +10,16 @@
       "password": "a",
       "files": [
         {
-          "path": "/home/dietpi/inbox/{client}/Test1-{client}.csv"
+          "path": "/home/dietpi/inbox/acme/Test1-acme.csv"
         },
         {
-          "path": "/home/dietpi/inbox/{client}/Test4-{client}.csv",
+          "path": "/home/dietpi/inbox/acme/Test4-acme.csv",
           "optional": true
         }
       ],
       "directories": [
         {
-          "path": "/home/dietpi/inbox/{client}/reports"
+          "path": "/home/dietpi/inbox/acme/reports"
         }
       ]
     },
@@ -33,7 +33,7 @@
       "port": 21,
       "username": "dietpi",
       "password": "a",
-      "directory": "/home/dietpi/outbox/{client}"
+      "directory": "/home/dietpi/outbox/acme"
     },
     "notify": {
       "from": "agent@example.com",

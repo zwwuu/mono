@@ -1,21 +1,23 @@
-"""Tests for the round-3 review fixes (context, retry, transport,
+"""Tests for the round-3 review fixes (context, transport,
 manifest, persistence, config, entities)."""
 
-import ftplib
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-import paramiko
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from libs.fileflow.config import ConfigError, SourceConfig
+from libs.fileflow.config import (
+    ConfigError,
+    DestinationConfig,
+    SourceConfig,
+    StagingConfig,
+)
 from libs.fileflow.context import Context
 from libs.fileflow.entities import Status, Task
 from libs.fileflow.manifest import MANIFEST_VERSION, Manifest
 from libs.fileflow.persistence import TaskRepository
-from libs.fileflow.retry import with_retries
-from libs.fileflow.transport import SFTPTransport
+from libs.fileflow.transport import SFTPTransport, TransportKind
 
 
 def test_resolve_local_path_placeholder_expanding_to_absolute(tmp_path: Path):
@@ -27,43 +29,6 @@ def test_resolve_local_path_placeholder_expanding_to_absolute(tmp_path: Path):
 def test_render_lone_brace_raises_runtime_error():
     with pytest.raises(RuntimeError, match="Bad placeholder"):
         Context().render("a{b.csv")
-
-
-def test_with_retries_retries_ftplib_error():
-    calls = {"n": 0}
-
-    def flaky():
-        calls["n"] += 1
-        if calls["n"] < 3:
-            raise ftplib.error_temp("425 Can't open data connection")
-        return "ok"
-
-    assert with_retries(flaky, attempts=3, sleep=lambda s: None) == "ok"
-    assert calls["n"] == 3
-
-
-def test_with_retries_retries_paramiko_error():
-    calls = {"n": 0}
-
-    def flaky():
-        calls["n"] += 1
-        if calls["n"] < 2:
-            raise paramiko.SSHException("boom")
-        return "ok"
-
-    assert with_retries(flaky, attempts=3, sleep=lambda s: None) == "ok"
-
-
-def test_with_retries_does_not_retry_value_error():
-    calls = {"n": 0}
-
-    def bad():
-        calls["n"] += 1
-        raise ValueError("bad")
-
-    with pytest.raises(ValueError):
-        with_retries(bad, attempts=3, sleep=lambda s: None)
-    assert calls["n"] == 1
 
 
 def test_manifest_from_dict_without_created_at():
@@ -101,11 +66,53 @@ def test_to_dict_redacts_password():
     assert cfg.password == "secret"
 
 
+def test_config_transport_must_be_valid_kind():
+    # A typo fails loud at config load, naming the valid values.
+    with pytest.raises(ConfigError, match="Unknown transport 'ftpp'"):
+        SourceConfig.from_dict({"transport": "ftpp", "files": []})
+    with pytest.raises(ConfigError, match="Unknown transport 'smb'"):
+        DestinationConfig.from_dict({"transport": "smb", "directory": "/tmp/d"})
+    with pytest.raises(ConfigError, match="Unknown transport 'ftpp'"):
+        StagingConfig.from_dict({"transport": "ftpp", "directory": "/tmp/s"})
+
+    # The member is stored, but to_dict keeps plain strings.
+    cfg = SourceConfig.from_dict({"transport": "ftp", "host": "h", "files": []})
+    assert cfg.transport is TransportKind.FTP
+    assert cfg.to_dict()["transport"] == "ftp"
+    assert type(cfg.to_dict()["transport"]) is str
+    staging = StagingConfig.from_dict({"directory": "/tmp/s"})
+    assert staging.transport is TransportKind.LOCAL
+    assert staging.to_dict()["transport"] == "local"
+
+
 def test_task_to_dict_degrades_on_bad_detail():
     t = Task(task_id="x", job="j", status=Status.INITIAL, detail="not-json")
     assert t.to_dict()["detail"] == {}
     t2 = Task(task_id="x", job="j", status=Status.INITIAL, detail=None)
     assert t2.to_dict()["detail"] == {}
+
+
+def test_status_is_string_comparable_and_serializes():
+    # StrEnum: a member compares equal to its plain string and
+    # serializes to JSON as it.
+    assert Status.SUCCESS == "SUCCESS"
+    assert Status.SUCCESS != "SUCCES"
+    t = Task(task_id="x", job="j", status=Status.SUCCESS, detail="{}")
+    assert t.to_dict()["status"] == "SUCCESS"
+    assert isinstance(t.to_dict()["status"], str)
+
+
+def test_set_status_rejects_typo_string(tmp_path: Path):
+    repo = TaskRepository(f"sqlite:///{tmp_path / 'a.db'}")
+    repo.claim(task_id="t-1", job="j")
+    with pytest.raises(ValueError, match="is not a valid Status"):
+        repo.set_status("t-1", "SUCCES")
+    with pytest.raises(ValueError, match="is not a valid Status"):
+        repo.set_status("t-1", "success")
+    # A valid plain string normalizes to the member.
+    repo.set_status("t-1", "SUCCESS")
+    assert repo.get("t-1").status == Status.SUCCESS
+    repo.close()
 
 
 def test_sftp_close_closes_both_even_if_first_raises():

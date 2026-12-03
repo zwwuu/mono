@@ -53,9 +53,7 @@ class DefaultBuildConfig:
 
     def parse_args(self, argv=None):
         """Flags for the build."""
-        parser = argparse.ArgumentParser(
-            description=f"Build {self.APP_NAME or 'app'} with PyInstaller."
-        )
+        parser = argparse.ArgumentParser(description=f"Build {self.APP_NAME or 'app'} with PyInstaller.")
         parser.add_argument("--no-zip", action="store_true", help="skip the zip bundle")
         return parser.parse_args(argv)
 
@@ -127,9 +125,7 @@ class DefaultBuildConfig:
         warn_path = Path(workpath) / name / f"warn-{name}.txt"
         if not warn_path.is_file():
             return
-        ours = tuple(
-            d.name for d in SRC_DIR.iterdir() if d.is_dir() and (d / "__init__.py").is_file()
-        )
+        ours = tuple(d.name for d in SRC_DIR.iterdir() if d.is_dir() and (d / "__init__.py").is_file())
         problems = []
         for line in warn_path.read_text(encoding="utf-8", errors="replace").splitlines():
             if not line.startswith("missing module named "):
@@ -142,9 +138,9 @@ class DefaultBuildConfig:
                 mod, _, qualifiers = importer.partition(" (")
                 mod = mod.strip().strip("'\"")
                 if (
-                        any(mod == pkg or mod.startswith(pkg + ".") for pkg in ours)
-                        and "optional" not in qualifiers
-                        and "conditional" not in qualifiers
+                    any(mod == pkg or mod.startswith(pkg + ".") for pkg in ours)
+                    and "optional" not in qualifiers
+                    and "conditional" not in qualifiers
                 ):
                     problems.append(line)
                     break

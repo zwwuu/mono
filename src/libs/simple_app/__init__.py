@@ -3,6 +3,7 @@ import json
 from abc import ABC, abstractmethod
 from logging import Logger
 from pathlib import Path
+from typing import ClassVar
 
 from libs.logging import log, setup_logging
 from libs.utils import exe_dir
@@ -14,7 +15,7 @@ class SimpleApp(ABC):
     VERSION: str
     LOGGER: Logger
     CONFIG_FILE: Path | None = None
-    CONFIGS: dict = {}
+    CONFIGS: ClassVar[dict] = {}
 
     def __init__(self, argv=None):
         """
@@ -65,7 +66,14 @@ class SimpleApp(ABC):
         """
         try:
             app = cls(argv=argv)
-        except Exception:  # startup catch-all maps any failure to exit 1
+        except Exception as e:  # noqa: BLE001 -- startup catch-all maps any failure to exit 1
+            # Log it: the constructor is where the config loads, so a
+            # ConfigError (a typo'd transport, a missing key) dies
+            # here. Returning 1 without a message would hide the cause.
+            # `log` is configured by setup_logging() inside __init__;
+            # if the failure came before that, the last-resort
+            # handler still prints it to stderr.
+            log.exception("startup failed: %s", e)
             return 1
 
         try:
@@ -76,12 +84,12 @@ class SimpleApp(ABC):
             app.LOGGER.warning("interrupted by user")
             return 130
         except Exception as e:
-            app.LOGGER.exception("unhandled error")
-            app.LOGGER.exception(e)
+            # The exception is in the message as well as the traceback,
+            # so it is visible at a glance and greppable. (noqa: TRY401)
+            app.LOGGER.exception("unhandled error: %s", e)  # noqa: TRY401
             return 1
         finally:
             try:
                 app.teardown()
             except Exception as e:
-                app.LOGGER.exception("teardown failed")
-                app.LOGGER.exception(e)
+                app.LOGGER.exception("teardown failed: %s", e)  # noqa: TRY401

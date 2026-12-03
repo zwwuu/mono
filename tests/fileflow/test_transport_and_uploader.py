@@ -8,15 +8,18 @@ from apps.rsa_uploader.rsa_uploader import RSAUploader
 from libs.fileflow.config import (
     AppConfig,
     ConfigError,
-    DestinationConfig,
-    SourceConfig,
     StagingConfig,
 )
-from libs.fileflow.context import Context
 from libs.fileflow.entities import Status
 from libs.fileflow.manifest import Manifest
 from libs.fileflow.persistence import TaskRepository
-from libs.fileflow.transport import FTPTransport, LocalTransport, SFTPTransport, build_transport
+from libs.fileflow.transport import (
+    FTPTransport,
+    LocalTransport,
+    SFTPTransport,
+    TransportKind,
+    build_transport,
+)
 
 
 def test_staging_must_be_local():
@@ -25,30 +28,40 @@ def test_staging_must_be_local():
 
 
 def test_build_transport_all_types():
-    ctx = Context(year="2026", month="12", day="01")
-    local_src = SourceConfig.from_dict({"transport": "local", "files": [{"path": "a.txt"}]}, ctx)
-    ftp_src = SourceConfig.from_dict(
-        {"transport": "ftp", "host": "ftp.example.com", "files": [{"path": "/in/a.txt"}]}, ctx
+    assert isinstance(build_transport("local"), LocalTransport)
+    assert isinstance(
+        build_transport("ftp", host="ftp.example.com", port=21, username="u", password="p"),
+        FTPTransport,
     )
-    sftp_src = SourceConfig.from_dict(
-        {"transport": "sftp", "host": "sftp.example.com", "files": [{"path": "/in/a.txt"}]}, ctx
-    )
-
-    assert isinstance(build_transport(local_src), LocalTransport)
-    assert isinstance(build_transport(ftp_src), FTPTransport)
-    assert isinstance(build_transport(sftp_src), SFTPTransport)
-
-    local_dst = DestinationConfig.from_dict({"transport": "local", "directory": "/tmp/out"}, ctx)
-    ftp_dst = DestinationConfig.from_dict(
-        {"transport": "ftp", "host": "ftp.example.com", "directory": "/out"}, ctx
-    )
-    sftp_dst = DestinationConfig.from_dict(
-        {"transport": "sftp", "host": "sftp.example.com", "directory": "/out"}, ctx
+    assert isinstance(
+        build_transport("sftp", host="sftp.example.com", port=22, username="u", password="p"),
+        SFTPTransport,
     )
 
-    assert isinstance(build_transport(local_dst), LocalTransport)
-    assert isinstance(build_transport(ftp_dst), FTPTransport)
-    assert isinstance(build_transport(sftp_dst), SFTPTransport)
+    with pytest.raises(ValueError, match="not a valid TransportKind"):
+        build_transport("smb")
+
+    with pytest.raises(ValueError, match="FTP transport requires 'host'"):
+        build_transport("ftp", port=21, username="u", password="p")
+
+
+def test_transport_kind_enum():
+    # A plain string becomes the member; a typo fails at construction.
+    assert TransportKind("local") is TransportKind.LOCAL
+    assert TransportKind("ftp") is TransportKind.FTP
+    assert TransportKind("sftp") is TransportKind.SFTP
+    assert TransportKind.LOCAL == "local"
+    with pytest.raises(ValueError, match="not a valid TransportKind"):
+        TransportKind("ftpp")
+    with pytest.raises(ValueError, match="not a valid TransportKind"):
+        TransportKind("Local")
+
+    # build_transport accepts the member as well as the string.
+    assert isinstance(build_transport(TransportKind.LOCAL), LocalTransport)
+    assert isinstance(
+        build_transport(TransportKind.FTP, host="ftp.example.com", port=21, username="u", password="p"),
+        FTPTransport,
+    )
 
 
 def test_local_transport_roundtrip(tmp_path: Path):
@@ -118,14 +131,10 @@ def test_sftp_transport_download_and_upload(tmp_path: Path):
 
         t.upload(local_file, "/out/sub/file.txt")
         mock_sftp.put.assert_called_once()
-        mock_sftp.posix_rename.assert_called_once_with(
-            "/out/sub/file.txt.part", "/out/sub/file.txt"
-        )
+        mock_sftp.posix_rename.assert_called_once_with("/out/sub/file.txt.part", "/out/sub/file.txt")
 
 
-def _write_config(
-    tmp_path: Path, src_dir: Path, staging_dir: Path, dest_dir: Path, db_path: Path
-) -> Path:
+def _write_config(tmp_path: Path, src_dir: Path, staging_dir: Path, dest_dir: Path, db_path: Path) -> Path:
     cfg = {
         "app": {
             "job": "test-job",
@@ -172,12 +181,93 @@ def test_rsa_uploader_end_to_end_local(tmp_path: Path, monkeypatch):
     assert sorted(p.name for p in staging_dir.iterdir()) == ["manifests"]
     manifests = list((staging_dir / "manifests").glob("*.manifest.json"))
     assert len(manifests) == 1
-    assert [f["name"] for f in Manifest.from_file(manifests[0]).entries] == ["a.csv"]
+    assert [f.name for f in Manifest.from_file(manifests[0]).entries] == ["a.csv"]
     repo = TaskRepository(f"sqlite:///{db_path.as_posix()}")
     try:
         rows = repo.list_by_status(Status.SUCCESS)
         assert len(rows) == 1
         assert rows[0].to_dict()["detail"]["manifest"] == str(manifests[0])
+    finally:
+        repo.close()
+
+
+def test_rsa_uploader_status_is_uploading_during_transfer(tmp_path: Path, monkeypatch):
+    # STAGED means the manifest is safe; UPLOADING means the transfer
+    # is actually in flight. Capture the status at the moment the
+    # upload starts.
+    src_dir = tmp_path / "src"
+    staging_dir = tmp_path / "staging"
+    dest_dir = tmp_path / "dest"
+    db_path = tmp_path / "agent.db"
+    src_dir.mkdir()
+    (src_dir / "a.csv").write_text("id,val\n1,abc\n", encoding="utf-8")
+
+    cfg_path = _write_config(tmp_path, src_dir, staging_dir, dest_dir, db_path)
+    monkeypatch.setattr(RSAUploader, "CONFIG_FILE", cfg_path)
+
+    seen = {}
+    real_upload = RSAUploader._upload_to_destination
+
+    def spy(self, task_staging_dir, manifest):
+        repo = TaskRepository(f"sqlite:///{db_path.as_posix()}")
+        try:
+            rows = repo.list_by_status(Status.UPLOADING)
+            seen["uploading"] = len(rows)
+        finally:
+            repo.close()
+        return real_upload(self, task_staging_dir, manifest)
+
+    monkeypatch.setattr(RSAUploader, "_upload_to_destination", spy)
+    assert RSAUploader.main(argv=[]) == 0
+    assert seen["uploading"] == 1
+    assert (dest_dir / "a.csv").exists()
+
+
+def test_rsa_uploader_resumes_after_kill_during_upload(tmp_path: Path, monkeypatch):
+    # A kill mid-upload (KeyboardInterrupt bypasses the except
+    # handler, so no FAILED is recorded) leaves the row UPLOADING,
+    # and the next run completes it instead of skipping or failing.
+    src_dir = tmp_path / "src"
+    staging_dir = tmp_path / "staging"
+    dest_dir = tmp_path / "dest"
+    db_path = tmp_path / "agent.db"
+    src_dir.mkdir()
+    (src_dir / "a.csv").write_text("id,val\n1,abc\n", encoding="utf-8")
+
+    cfg_path = _write_config(tmp_path, src_dir, staging_dir, dest_dir, db_path)
+    monkeypatch.setattr(RSAUploader, "CONFIG_FILE", cfg_path)
+
+    state = {"die": True}
+    real_upload = RSAUploader._upload_to_destination
+
+    def dying_upload(self, task_staging_dir, manifest):
+        if state["die"]:
+            raise KeyboardInterrupt
+        return real_upload(self, task_staging_dir, manifest)
+
+    monkeypatch.setattr(RSAUploader, "_upload_to_destination", dying_upload)
+    # main() catches KeyboardInterrupt and returns 130; the run()
+    # except handler only catches Exception, so no FAILED is recorded
+    # and the row stays UPLOADING.
+    assert RSAUploader.main(argv=[]) == 130
+
+    repo = TaskRepository(f"sqlite:///{db_path.as_posix()}")
+    try:
+        assert len(repo.list_by_status(Status.UPLOADING)) == 1
+        assert len(repo.list_by_status(Status.SUCCESS)) == 0
+        assert len(repo.list_by_status(Status.FAILED)) == 0
+    finally:
+        repo.close()
+
+    # Re-run without the kill: the interrupted row resumes and the
+    # upload completes under the same task id.
+    state["die"] = False
+    assert RSAUploader.main(argv=[]) == 0
+    assert (dest_dir / "a.csv").read_text(encoding="utf-8") == "id,val\n1,abc\n"
+    repo = TaskRepository(f"sqlite:///{db_path.as_posix()}")
+    try:
+        assert len(repo.list_by_status(Status.SUCCESS)) == 1
+        assert len(repo.list_by_status(Status.UPLOADING)) == 0
     finally:
         repo.close()
 

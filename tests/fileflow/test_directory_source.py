@@ -14,7 +14,7 @@ from apps.rsa_uploader.rsa_uploader import RSAUploader
 from libs.fileflow.config import ConfigError, SourceConfig
 from libs.fileflow.context import Context
 from libs.fileflow.entities import Status
-from libs.fileflow.manifest import Manifest
+from libs.fileflow.manifest import Kind, Manifest
 from libs.fileflow.persistence import TaskRepository
 from libs.fileflow.transport import FTPTransport, LocalTransport, SFTPTransport
 
@@ -205,9 +205,7 @@ def test_sftp_transport_is_dir():
         assert t.is_dir("/nope") is False
 
 
-def _write_dir_config(
-    tmp_path: Path, src_dir: Path, staging_dir: Path, dest_dir: Path, db_path: Path
-) -> Path:
+def _write_dir_config(tmp_path: Path, src_dir: Path, staging_dir: Path, dest_dir: Path, db_path: Path) -> Path:
     cfg = {
         "app": {
             "job": "test-job",
@@ -259,8 +257,8 @@ def test_rsa_uploader_directory_source_end_to_end_local(tmp_path: Path, monkeypa
     assert len(manifests) == 1
     manifest = Manifest.from_file(manifests[0])
     assert len(manifest.entries) == 1
-    assert manifest.entries[0]["name"] == "inbox"
-    assert manifest.entries[0]["kind"] == "dir"
+    assert manifest.entries[0].name == "inbox"
+    assert manifest.entries[0].kind == Kind.DIRECTORY
     assert _success_rows(db_path) == 1
 
 
@@ -386,8 +384,8 @@ def test_rsa_uploader_mixed_source_end_to_end_local(tmp_path: Path, monkeypatch)
     assert len(manifests) == 1
     manifest = Manifest.from_file(manifests[0])
     assert len(manifest.entries) == 2
-    by_kind = {f["name"]: f["kind"] for f in manifest.entries}
-    assert by_kind == {"cover.csv": "file", "inbox": "dir"}
+    by_kind = {f.name: f.kind for f in manifest.entries}
+    assert by_kind == {"cover.csv": Kind.FILE, "inbox": Kind.DIRECTORY}
     assert _success_rows(db_path) == 1
 
 

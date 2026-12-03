@@ -9,9 +9,9 @@ from apps.rsa_uploader.meta import APP_NAME, VERSION
 from libs.fileflow.config import AppConfig
 from libs.fileflow.context import Context
 from libs.fileflow.entities import Status
-from libs.fileflow.manifest import MANIFEST_VERSION, Manifest, ManifestEntry
+from libs.fileflow.manifest import MANIFEST_VERSION, Kind, Manifest, ManifestEntry
 from libs.fileflow.persistence import build_repository
-from libs.fileflow.transport import Transport, build_transport
+from libs.fileflow.transport import Transport, TransportKind, build_transport
 from libs.simple_app import SimpleApp
 
 
@@ -52,13 +52,27 @@ class RSAUploader(SimpleApp):
         parser.add_argument("--action", choices=["dry-run", "full", "upload", "verify", "transfer"])
 
     def _build_source_transport(self) -> Transport:
-        return build_transport(self.source_config)
+        cfg = self.source_config
+        return build_transport(
+            cfg.transport,
+            host=cfg.host,
+            port=cfg.port,
+            username=cfg.username,
+            password=cfg.password,
+        )
 
     def _build_destination_transport(self) -> Transport:
-        return build_transport(self.destination_config)
+        cfg = self.destination_config
+        return build_transport(
+            cfg.transport,
+            host=cfg.host,
+            port=cfg.port,
+            username=cfg.username,
+            password=cfg.password,
+        )
 
     def _dest_file_path(self, filename: str) -> str:
-        if self.destination_config.transport == "local":
+        if self.destination_config.transport == TransportKind.LOCAL:
             return str(self.destination_config.resolved_path / filename)
         base = str(self.destination_config.resolved_path).replace("\\", "/")
         return (PurePosixPath(base) / filename).as_posix()
@@ -103,17 +117,14 @@ class RSAUploader(SimpleApp):
                 remote_dir = dir_cfg.resolved_path
                 if not source_transport.is_dir(remote_dir):
                     if dir_cfg.optional:
-                        self.LOGGER.info(
-                            f"Skipping missing optional source directory: '{remote_dir}'"
-                        )
+                        self.LOGGER.info(f"Skipping missing optional source directory: '{remote_dir}'")
                         continue
                     raise FileNotFoundError(f"Required source directory not found: {remote_dir}")
 
                 dirname = remote_dir.name
                 if dirname in seen:
                     raise ValueError(
-                        f"Two source entries share the name '{dirname}': "
-                        f"'{remote_dir}' collides with an earlier entry"
+                        f"Two source entries share the name '{dirname}': '{remote_dir}' collides with an earlier entry"
                     )
                 seen.add(dirname)
                 total_source_size = 0
@@ -129,9 +140,7 @@ class RSAUploader(SimpleApp):
                         self.LOGGER.info(f"Skipping source file that vanished: '{remote_path}'")
                         continue
                     local_path = task_staging_dir / dirname / rel
-                    self.LOGGER.info(
-                        f"Downloading '{remote_path}' ({remote_size} bytes) to '{local_path}'"
-                    )
+                    self.LOGGER.info(f"Downloading '{remote_path}' ({remote_size} bytes) to '{local_path}'")
                     source_transport.download(remote_path, local_path)
                     total_source_size += remote_size
                     downloaded += 1
@@ -177,7 +186,7 @@ class RSAUploader(SimpleApp):
             expected = batch.expected_sizes.get(entry.name)
             if expected is None:
                 problems.append(f"unexpected entry in manifest: {entry.name}")
-            elif entry["size"] != expected:
+            elif entry.size != expected:
                 problems.append(f"source size mismatch for {entry.name}: source={expected}, staged={entry.size}")
 
         if len(manifest.entries) != len(batch.names):
@@ -204,7 +213,7 @@ class RSAUploader(SimpleApp):
         """Upload verified staged files to destination and verify uploaded sizes."""
         with self._build_destination_transport() as dest_transport:
             for entry in manifest.entries:
-                if entry.kind == "directory":
+                if entry.kind == Kind.DIRECTORY:
                     self._upload_directory(dest_transport, task_staging_dir / entry.name)
                 else:
                     staged_file = task_staging_dir / entry.name
@@ -216,16 +225,16 @@ class RSAUploader(SimpleApp):
         dest_transport.upload(staged_file, dest_path)
         uploaded_size = dest_transport.size(dest_path)
         if uploaded_size is not None and uploaded_size != expected_size:
-            raise ValueError(f"Destination size mismatch for {dest_path}: expected {expected_size}, got {uploaded_size}")
+            raise ValueError(
+                f"Destination size mismatch for {dest_path}: expected {expected_size}, got {uploaded_size}"
+            )
 
     def _upload_directory(self, dest_transport: Transport, staged_dir: Path) -> None:
         """Upload a staged directory tree into the destination directory,
         preserving relative paths. The directory's own name is the batch
         identity (the manifest entry), not part of the destination path --
         the contents land directly in the destination, as files do."""
-        staged_files = sorted(
-            p.relative_to(staged_dir).as_posix() for p in staged_dir.rglob("*") if p.is_file()
-        )
+        staged_files = sorted(p.relative_to(staged_dir).as_posix() for p in staged_dir.rglob("*") if p.is_file())
         for rel in staged_files:
             staged_file = staged_dir / rel
             dest_path = self._dest_file_path(rel)
@@ -270,10 +279,22 @@ class RSAUploader(SimpleApp):
 
             self.ledger.set_status(task_id=task_id, status=Status.PROCESSING)
             manifest_path = self._persist_manifest(scratch_dir, task_id)
-            self.ledger.set_status(task_id=task_id,status=Status.STAGED,entries=manifest.entries,manifest=str(manifest_path))
+            self.ledger.set_status(
+                task_id=task_id,
+                status=Status.STAGED,
+                entries=[e.to_dict() for e in manifest.entries],
+                manifest=str(manifest_path),
+            )
 
+            # STAGED means the manifest is safe; UPLOADING means the
+            # transfer is actually in flight, so a row stuck in
+            # STAGED never started uploading and a row stuck in
+            # UPLOADING died mid-transfer. Both resume on re-run.
+            self.ledger.set_status(task_id=task_id, status=Status.UPLOADING)
             self._upload_to_destination(scratch_dir, manifest)
-            self.ledger.set_status(task_id=task_id,status=Status.SUCCESS,destination=str(self.destination_config.resolved_path))
+            self.ledger.set_status(
+                task_id=task_id, status=Status.SUCCESS, destination=str(self.destination_config.resolved_path)
+            )
             shutil.rmtree(scratch_dir, ignore_errors=True)
             self.LOGGER.info(f"Completed Task: '{job}#{task_id}'")
             return 0

@@ -1,5 +1,5 @@
-import enum
 import json
+from enum import StrEnum
 
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy import Integer, String, Text, func
@@ -10,10 +10,17 @@ class Base(DeclarativeBase):
     pass
 
 
-class Status(enum.Enum):
+class Status(StrEnum):
+    """Task lifecycle. A str subclass, so a member compares equal to
+    its plain string ("SUCCESS") and serializes to JSON as it --
+    the same treatment as manifest Kind. Use the members, never a
+    bare string, so a typo is a ValueError instead of a silent
+    mismatch."""
+
     INITIAL = "INITIAL"
     PROCESSING = "PROCESSING"
     STAGED = "STAGED"
+    UPLOADING = "UPLOADING"
     SUCCESS = "SUCCESS"
     FAILED = "FAILED"
 
@@ -24,7 +31,7 @@ class Task(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     task_id: Mapped[str] = mapped_column(String, unique=True, index=True, nullable=False)
     job: Mapped[str] = mapped_column(String, nullable=False)
-    status: Mapped[Status] = mapped_column(SAEnum(Status, native_enum=False), nullable=False)
+    status: Mapped[Status] = mapped_column(SAEnum(Status, native_enum=False, validate_strings=True), nullable=False)
     detail: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
     created_at: Mapped[str] = mapped_column(String, nullable=False, server_default=func.now())
     updated_at: Mapped[str] = mapped_column(String, nullable=False, server_default=func.now(), onupdate=func.now())
@@ -32,8 +39,8 @@ class Task(Base):
     def to_dict(self) -> dict:
         try:
             detail = json.loads(self.detail)
-        except Exception:
-            detail = self.detail
+        except (json.JSONDecodeError, TypeError) as _:
+            detail = {}
 
         return {
             "id": self.id,

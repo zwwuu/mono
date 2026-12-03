@@ -2,9 +2,9 @@
 
 from .config import AppConfig, ConfigError
 from .context import Context
-from .manifest import MANIFEST_VERSION, Manifest, file_fingerprint, dir_fingerprint
+from .manifest import MANIFEST_VERSION, Kind, Manifest, dir_fingerprint, file_fingerprint
 from .persistence import NullTaskRepository, TaskRepository, build_repository
-from .transport import LocalTransport, Transport, build_transport
+from .transport import LocalTransport, Transport, TransportKind, build_transport
 
 __version__ = "1.0.0"
 
@@ -13,13 +13,15 @@ __all__ = [
     "AppConfig",
     "ConfigError",
     "Context",
+    "Kind",
     "LocalTransport",
     "Manifest",
     "NullTaskRepository",
     "TaskRepository",
     "Transport",
+    "TransportKind",
     "build_repository",
     "build_transport",
-    "file_fingerprint",
     "dir_fingerprint",
+    "file_fingerprint",
 ]

@@ -1,20 +1,23 @@
 """Parser for the fileflow job config. Standard library only."""
+
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from .context import Context
-
-TRANSPORTS = {"local", "ftp", "sftp"}
+from .transport import TransportKind
 
 
 class ConfigError(Exception):
     pass
 
 
-def _validate_transport(transport: str) -> str:
-    if transport not in TRANSPORTS:
-        raise ConfigError(f"Unknown transport {transport}, expected one of {sorted(TRANSPORTS)}")
-    return transport
+def _parse_transport(value) -> TransportKind:
+    try:
+        return TransportKind(value)
+    except ValueError:
+        raise ConfigError(f"Unknown transport {value!r}, expected one of {[m.value for m in TransportKind]}") from None
 
 
 def _required(data: dict, key: str, where: str):
@@ -33,11 +36,11 @@ class FileConfig:
     optional: bool = False
 
     @classmethod
-    def from_dict(cls, data: dict, transport: str, ctx: Context | None = None) -> FileConfig:
+    def from_dict(cls, data: dict, transport: TransportKind, ctx: Context | None = None) -> FileConfig:
         ctx = ctx or Context()
         path = _required(data, "path", "FileConfig")
         resolved_path = Path(ctx.render(path))
-        if transport == "local":
+        if transport == TransportKind.LOCAL:
             resolved_path = ctx.resolve_local_path(Path(path))
 
         return cls(
@@ -61,11 +64,11 @@ class DirectoryConfig:
     optional: bool = False
 
     @classmethod
-    def from_dict(cls, data: dict, transport: str, ctx: Context | None = None) -> DirectoryConfig:
+    def from_dict(cls, data: dict, transport: TransportKind, ctx: Context | None = None) -> DirectoryConfig:
         ctx = ctx or Context()
         path = _required(data, "path", "DirectoryConfig")
         resolved_path = Path(ctx.render(path))
-        if transport == "local":
+        if transport == TransportKind.LOCAL:
             resolved_path = ctx.resolve_local_path(Path(path))
 
         return cls(
@@ -87,7 +90,7 @@ class DirectoryConfig:
 
 @dataclass
 class SourceConfig:
-    transport: str
+    transport: TransportKind
     host: str | None = None
     port: int | None = None
     username: str | None = None
@@ -98,14 +101,24 @@ class SourceConfig:
     @classmethod
     def from_dict(cls, data: dict, ctx: Context | None = None) -> SourceConfig:
         ctx = ctx or Context()
-        transport = _validate_transport(_required(data, "transport", "SourceConfig"))
+        transport = _parse_transport(_required(data, "transport", "SourceConfig"))
+        if "directory" in data:
+            # The singular key was replaced by "directories" (a list).
+            # Unknown keys are otherwise tolerated, so a stale
+            # "directory" would be silently dropped -- fail loud here.
+            raise ConfigError("SourceConfig: 'directory' was replaced by 'directories' (a list)")
+        port = data.get("port")
+        if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535):
+            raise ConfigError("SourceConfig: port must be an int in range 1-65535")
+        if "files" not in data and "directories" not in data:
+            raise ConfigError("SourceConfig: at least one of 'files' and 'directories' is required")
         files = [FileConfig.from_dict(f, transport, ctx) for f in data.get("files", [])]
         directories = [DirectoryConfig.from_dict(d, transport, ctx) for d in data.get("directories", [])]
 
         return cls(
             transport=transport,
             host=data.get("host"),
-            port=data.get("port"),
+            port=port,
             username=data.get("username"),
             password=data.get("password"),
             files=files,
@@ -114,7 +127,7 @@ class SourceConfig:
 
     def to_dict(self) -> dict:
         return {
-            "transport": self.transport,
+            "transport": self.transport.value,
             "host": self.host,
             "port": self.port,
             "username": self.username,
@@ -131,13 +144,13 @@ class SourceConfig:
 class StagingConfig:
     directory: str
     resolved_path: Path
-    transport: str = "local"
+    transport: TransportKind = TransportKind.LOCAL
 
     @classmethod
     def from_dict(cls, data: dict, ctx: Context | None = None) -> StagingConfig:
         ctx = ctx or Context()
-        transport = data.get("transport", "local")
-        if transport != "local":
+        transport = _parse_transport(data.get("transport", "local"))
+        if transport != TransportKind.LOCAL:
             raise ConfigError("Staging must use 'local' transport")
 
         directory = _required(data, "directory", "StagingConfig")
@@ -151,7 +164,7 @@ class StagingConfig:
 
     def to_dict(self) -> dict:
         return {
-            "transport": self.transport,
+            "transport": self.transport.value,
             "directory": self.directory,
             "resolved_path": str(self.resolved_path),
         }
@@ -162,7 +175,7 @@ class StagingConfig:
 
 @dataclass
 class DestinationConfig:
-    transport: str
+    transport: TransportKind
     directory: str
     resolved_path: Path
     host: str | None = None
@@ -173,10 +186,10 @@ class DestinationConfig:
     @classmethod
     def from_dict(cls, data: dict, ctx: Context | None = None) -> DestinationConfig:
         ctx = ctx or Context()
-        transport = _validate_transport(_required(data, "transport", "DestinationConfig"))
+        transport = _parse_transport(_required(data, "transport", "DestinationConfig"))
         directory = _required(data, "directory", "DestinationConfig")
         resolved_path = Path(ctx.render(directory))
-        if transport == "local":
+        if transport == TransportKind.LOCAL:
             resolved_path = ctx.resolve_local_path(resolved_path)
 
         return cls(
@@ -191,7 +204,7 @@ class DestinationConfig:
 
     def to_dict(self) -> dict:
         return {
-            "transport": self.transport,
+            "transport": self.transport.value,
             "host": self.host,
             "port": self.port,
             "username": self.username,
@@ -202,6 +215,7 @@ class DestinationConfig:
 
 
 # ── Top-level ─────────────────────────────────────────────────────────
+
 
 @dataclass
 class AppConfig:
