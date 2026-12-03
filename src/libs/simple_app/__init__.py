@@ -12,9 +12,9 @@ class SimpleApp(ABC):
     # -- identity: declared by each app's subclass (required) --
     APP_NAME: str
     VERSION: str
+    LOGGER: Logger
     CONFIG_FILE: Path | None = None
     CONFIGS: dict = {}
-    LOGGER: Logger | None = None
 
     def __init__(self, argv=None):
         """
