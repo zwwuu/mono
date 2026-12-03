@@ -2,9 +2,8 @@
 
 from .config import AppConfig, ConfigError
 from .context import Context
-from .manifest import MANIFEST_VERSION, Manifest, ManifestFile, tree_fingerprint
+from .manifest import MANIFEST_VERSION, Manifest, entry_from_dir, entry_from_file, tree_fingerprint
 from .persistence import NullTaskRepository, TaskRepository, build_repository
-from .retry import with_retries
 from .transport import LocalTransport, Transport, build_transport
 
 __version__ = "1.0.0"
@@ -16,12 +15,12 @@ __all__ = [
     "Context",
     "LocalTransport",
     "Manifest",
-    "ManifestFile",
     "NullTaskRepository",
     "TaskRepository",
     "Transport",
     "build_repository",
     "build_transport",
+    "entry_from_dir",
+    "entry_from_file",
     "tree_fingerprint",
-    "with_retries",
 ]
