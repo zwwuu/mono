@@ -7,7 +7,7 @@ import sys
 import zipfile
 from pathlib import Path
 
-# Repo root: this file is src/common/build_config/build_config.py.
+# Repo root: this file is src/libs/build_config/build_config.py.
 ROOT = Path(__file__).resolve().parents[3]
 SRC_DIR = ROOT / "src"
 
@@ -18,13 +18,13 @@ class DefaultBuildConfig:
     Subclass in src/apps/<package>/build.py, setting APP_NAME and
     VERSION from the app's meta.py plus any build options:
 
-        from apps.my_app.meta import APP_NAME, __version__
-        from common.build_config.build_config import DefaultBuildConfig
+        from apps.my_app.meta import APP_NAME, VERSION
+        from libs.build_config.build_config import DefaultBuildConfig
 
 
         class MyAppBuild(DefaultBuildConfig):
             APP_NAME = APP_NAME
-            VERSION = __version__
+            VERSION = VERSION
 
 
         if __name__ == "__main__":

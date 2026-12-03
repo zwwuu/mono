@@ -1,6 +1,4 @@
-"""Shared static logger for every app in the monorepo (stdlib logging only).
-
-"""
+"""Shared static logger for every app in the monorepo (stdlib logging only)."""
 
 import logging
 import os
@@ -13,7 +11,7 @@ _LOGGER_NAME = "mono"
 __all__ = ["log", "setup_logging"]
 
 log = logging.getLogger(_LOGGER_NAME)
-"""The shared static logger: ``from common.logging import log`` anywhere."""
+"""The shared static logger: ``from libs.logging import log`` anywhere."""
 log.propagate = False
 
 _configured = False
@@ -23,7 +21,10 @@ _file_handlers = set()
 def _coerce_level(level):
     if isinstance(level, int):
         return level
-    return getattr(logging, str(level).upper(), logging.INFO)
+    name = str(level).upper()
+    if not hasattr(logging, name):
+        raise ValueError(f"unknown log level: {level!r}")
+    return getattr(logging, name)
 
 
 def setup_logging(

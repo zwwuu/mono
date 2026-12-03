@@ -9,6 +9,7 @@ __all__ = ["all_info", "network_info", "runtime_info", "system_info", "user_info
 
 # -- public API ---------------------------------------------------------------
 
+
 def system_info():
     """OS, hardware, and boot info for the machine running this code."""
     uname = platform.uname()
@@ -19,7 +20,7 @@ def system_info():
         "machine": uname.machine or None,
         "processor": platform.processor() or None,
         "cpu_count": os.cpu_count(),
-        "hostname": socket.gethostname() or None
+        "hostname": socket.gethostname() or None,
     }
 
     return info
@@ -32,10 +33,7 @@ def user_info():
     except Exception:  # noqa: BLE001 -- best-effort probe, any failure -> None
         username = None
 
-    info = {
-        "username": username,
-        "home": os.path.expanduser("~") or None
-    }
+    info = {"username": username, "home": os.path.expanduser("~") or None}
 
     return info
 
@@ -59,7 +57,7 @@ def network_info():
     return {
         "hostname": socket.gethostname() or None,
         "fqdn": socket.getfqdn() or None,
-        "addresses": _ip_addresses()
+        "addresses": _ip_addresses(),
     }
 
 
@@ -71,7 +69,7 @@ def runtime_info():
         "executable": sys.executable or None,
         "pid": os.getpid(),
         "cwd": os.getcwd(),
-        "argv0": sys.argv[0] if sys.argv else None
+        "argv0": sys.argv[0] if sys.argv else None,
     }
 
 
@@ -81,5 +79,5 @@ def all_info():
         "system": system_info(),
         "user": user_info(),
         "network": network_info(),
-        "runtime": runtime_info()
+        "runtime": runtime_info(),
     }
