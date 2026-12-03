@@ -28,7 +28,7 @@ class ApiFileUploadIntegrationTest:
             config = json.load(f)
 
         # 测试配置
-        self.base_url = config["base_url"]
+        self.base_url = config["base_url"].rstrip("/")
         self.upload_url = self.base_url + "/file/api/upload"
         # 测试账号
         self.app_id = config["app_id"]
@@ -118,9 +118,7 @@ class ApiFileUploadIntegrationTest:
             self.logger.info("禁止类型(未上传): %s", skipped_count)
             self.logger.info(
                 "成功率: %s",
-                f"{success_count / total_files * 100:.2f}%"
-                if total_files > 0
-                else "0%",
+                f"{success_count / total_files * 100:.2f}%" if total_files > 0 else "0%",
             )
             if self.failed_record_count > 0:
                 self.logger.warning(
@@ -133,15 +131,12 @@ class ApiFileUploadIntegrationTest:
             self.logger.exception("测试执行失败: %s", e)
         finally:
             self.close_failed_csv()
+            self.session.close()
 
     def generate_sign(self, params, secret):
         """生成签名"""
         # 1. 过滤空值和 sign 字段
-        filtered = {
-            k: v
-            for k, v in params.items()
-            if v is not None and v != "" and k != "sign"
-        }
+        filtered = {k: v for k, v in params.items() if v is not None and v != "" and k != "sign"}
         # 2. 按字典序排列，拼接成 key=value&key=value
         signing_str = "&".join(f"{k}={filtered[k]}" for k in sorted(filtered))
         # 3. HMAC-SHA256 签名
@@ -162,9 +157,7 @@ class ApiFileUploadIntegrationTest:
                 continue
 
             # 拼接完整上传路径（已包含文件名与各级目录名），整体做一次特殊字符过滤
-            original_path = self.join_path(
-                relative_path, entry.relative_to(dir_path).as_posix()
-            )
+            original_path = self.join_path(relative_path, entry.relative_to(dir_path).as_posix())
             file_path = self.sanitize_path(original_path)
             if original_path != file_path:
                 self.logger.warning("上传路径已过滤: %s -> %s", original_path, file_path)
@@ -177,9 +170,7 @@ class ApiFileUploadIntegrationTest:
             if file_extension in self.disallowed_extensions:
                 skipped_count += 1
                 skip_reason = f"禁止的文件类型: {file_extension}"
-                self.logger.warning(
-                    "跳过上传(禁止类型): %s - %s", file_path, skip_reason
-                )
+                self.logger.warning("跳过上传(禁止类型): %s - %s", file_path, skip_reason)
                 self.append_failed_record(
                     file_path,
                     str(entry),
@@ -253,7 +244,7 @@ class ApiFileUploadIntegrationTest:
                     is_success = code == 0
                     if not is_success:
                         error_msg = json_response.get("message") or ""
-                except Exception as e:
+                except (ValueError, AttributeError) as e:
                     error_msg = f"解析响应失败: {e}"
 
                 elapsed_ms = int((time.time() - start_time) * 1000)
@@ -300,9 +291,7 @@ class ApiFileUploadIntegrationTest:
             except Exception as e:
                 fail_count += 1
                 error_msg = self.describe_exception(e)
-                self.logger.error(
-                    "上传异常: %s - %s", file_path, error_msg, exc_info=e
-                )
+                self.logger.error("上传异常: %s - %s", file_path, error_msg, exc_info=e)
                 # 立即写入失败记录
                 self.append_failed_record(
                     file_path,
@@ -343,7 +332,9 @@ class ApiFileUploadIntegrationTest:
         try:
             self.failed_csv_file = open(csv_file, "w", newline="", encoding="utf-8")
             self.failed_csv_writer = csv.writer(self.failed_csv_file)
-            self.failed_csv_writer.writerow(["上传路径", "本地文件路径", "文件大小", "失败原因", "响应内容"])
+            self.failed_csv_writer.writerow(
+                ["上传路径", "本地文件路径", "文件大小", "失败原因", "响应内容"]
+            )
             self.failed_csv_file.flush()
         except OSError as e:
             self.logger.error("初始化失败报告失败: %s", e, exc_info=e)
@@ -368,8 +359,11 @@ class ApiFileUploadIntegrationTest:
             try:
                 self.failed_csv_file.flush()
                 self.failed_csv_file.close()
-                self.logger.info("失败报告已关闭: %s，共记录 %s 条失败信息", self.failed_csv_path,
-                                 self.failed_record_count)
+                self.logger.info(
+                    "失败报告已关闭: %s，共记录 %s 条失败信息",
+                    self.failed_csv_path,
+                    self.failed_record_count,
+                )
             except OSError as e:
                 self.logger.error("关闭失败报告异常: %s", e, exc_info=e)
             finally:
