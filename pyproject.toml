@@ -11,17 +11,19 @@ requires-python = ">=3.14"
 # becomes available to all apps (see README).
 dependencies = [
     "paramiko>=5.1.0",
-    "playwright>=1.65.3",
-    "pydantic>=2.14.4",
     "requests>=2.34.2",
     "sqlalchemy>=2.1.3",
-    "pytest>=9.1.0",
-    "ruff>=0.17.6",
     "pyinstaller>=6.22.3"
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.1.0",
+    "ruff>=0.17.6"
+]
+
 # All importable packages live under src/ — apps under src/apps/ and
-# shared libraries under src/common/ — so one `pip install -e .`
+# shared libraries under src/libs/ — so one `pip install -e .`
 # makes everything importable, and PyInstaller only needs src/ on
 # its path (see each app's build.py).
 [tool.setuptools.packages.find]
